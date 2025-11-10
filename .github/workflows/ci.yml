@@ -1,0 +1,46 @@
+# Nombre del flujo de trabajo que aparecerá en la pestaña "Actions" de GitHub
+name: CI de Node.js
+
+# Define cuándo se debe ejecutar este flujo de trabajo
+on:
+  # Se ejecuta cuando se hace un "push" a la rama "main"
+  push:
+    branches: [ "main" ]
+  # También se ejecuta cuando se abre o actualiza un "pull request" hacia "main"
+  pull_request:
+    branches: [ "main" ]
+
+# Define los "trabajos" (jobs) que se ejecutarán
+jobs:
+  # Nombramos nuestro trabajo "build" (puedes llamarlo como quieras)
+  build:
+    # El tipo de máquina virtual donde se ejecutará. "ubuntu-latest" es una buena opción estándar.
+    runs-on: ubuntu-latest
+
+    # Define la estrategia, en este caso, para probar en diferentes versiones de Node.js
+    strategy:
+      matrix:
+        # Puedes añadir más versiones si quieres, por ejemplo: [16.x, 18.x, 20.x]
+        node-version: [20.x]
+
+    # Los pasos que componen el trabajo
+    steps:
+    # 1. Descarga tu código del repositorio a la máquina virtual
+    - name: Checkout del código
+      uses: actions/checkout@v4
+
+    # 2. Configura la versión de Node.js especificada en la matriz
+    - name: Usar Node.js ${{ matrix.node-version }}
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ matrix.node-version }}
+        # Usar caché para las dependencias de npm acelera las ejecuciones futuras
+        cache: 'npm'
+
+    # 3. Instala las dependencias del proyecto
+    - name: Instalar dependencias
+      run: npm install
+
+    # 4. Ejecuta el script de pruebas (asegúrate de tenerlo configurado en tu package.json)
+    - name: Ejecutar pruebas
+      run: npm test
