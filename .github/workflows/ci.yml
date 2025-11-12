@@ -1,46 +1,99 @@
-# Nombre del flujo de trabajo que aparecerá en la pestaña "Actions" de GitHub
-name: CI de Node.js
+# Nombre del flujo de trabajo
+name: CI/CD del Proyecto Contable
 
-# Define cuándo se debe ejecutar este flujo de trabajo
+# Disparadores: se ejecuta en push o pull request a la rama main
 on:
-  # Se ejecuta cuando se hace un "push" a la rama "main"
   push:
     branches: [ "main" ]
-  # También se ejecuta cuando se abre o actualiza un "pull request" hacia "main"
   pull_request:
     branches: [ "main" ]
 
-# Define los "trabajos" (jobs) que se ejecutarán
+# Trabajos a ejecutar
 jobs:
-  # Nombramos nuestro trabajo "build" (puedes llamarlo como quieras)
-  build:
-    # El tipo de máquina virtual donde se ejecutará. "ubuntu-latest" es una buena opción estándar.
+  #----------------------------------------------------
+  # TRABAJO 1: PRUEBAS Y CALIDAD DE CÓDIGO
+  #----------------------------------------------------
+  test-and-lint:
+    name: Pruebas y Análisis de Calidad
     runs-on: ubuntu-latest
-
-    # Define la estrategia, en este caso, para probar en diferentes versiones de Node.js
     strategy:
       matrix:
-        # Puedes añadir más versiones si quieres, por ejemplo: [16.x, 18.x, 20.x]
         node-version: [20.x]
 
-    # Los pasos que componen el trabajo
     steps:
-    # 1. Descarga tu código del repositorio a la máquina virtual
-    - name: Checkout del código
-      uses: actions/checkout@v4
+      - name: Checkout del código
+        uses: actions/checkout@v4
 
-    # 2. Configura la versión de Node.js especificada en la matriz
-    - name: Usar Node.js ${{ matrix.node-version }}
-      uses: actions/setup-node@v4
-      with:
-        node-version: ${{ matrix.node-version }}
-        # Usar caché para las dependencias de npm acelera las ejecuciones futuras
-        cache: 'npm'
+      - name: Usar Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: 'npm'
 
-    # 3. Instala las dependencias del proyecto
-    - name: Instalar dependencias
-      run: npm install
+      - name: Instalar dependencias
+        run: npm install
 
-    # 4. Ejecuta el script de pruebas (asegúrate de tenerlo configurado en tu package.json)
-    - name: Ejecutar pruebas
-      run: npm test
+      # --- ¡NUEVO! ANÁLISIS DE CALIDAD DE CÓDIGO ---
+      - name: Ejecutar Linter (ESLint)
+        # Este comando asume que tienes ESLint configurado.
+        # Si no, primero debes instalarlo: npm install eslint --save-dev
+        # Y configurarlo: npx eslint --init
+        run: npx eslint . --ext .js,.jsx,.ts,.tsx
+
+      - name: Ejecutar pruebas
+        run: npm test
+
+  #----------------------------------------------------
+  # TRABAJO 2: DESPLIEGUE (SI LAS PRUEBAS PASAN)
+  #----------------------------------------------------
+  deploy:
+    name: Despliegue a Producción
+    runs-on: ubuntu-latest
+    
+    # --- ¡NUEVO! CONDICIONES PARA EJECUTAR EL TRABAJO ---
+    # Este trabajo solo se ejecuta si el trabajo 'test-and-lint' fue exitoso
+    # y si el cambio se hizo directamente en la rama 'main'.
+    needs: test-and-lint
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+
+    steps:
+      - name: Checkout del código
+        uses: actions/checkout@v4
+
+      # --- ¡NUEVO! PASO DE DESPLIEGUE (EJEMPLO CON SSH) ---
+      - name: Desplegar en el servidor
+        uses: appleboy/ssh-action@master
+        with:
+          host: ${{ secrets.SSH_HOST }}          # IP de tu servidor
+          username: ${{ secrets.SSH_USERNAME }}   # Usuario de tu servidor (ej. 'ubuntu')
+          key: ${{ secrets.SSH_PRIVATE_KEY }}     # Tu clave privada SSH
+          port: ${{ secrets.SSH_PORT || 22 }}      # Puerto SSH (usualmente 22)
+          script: |
+            cd /var/www/contable
+            git pull origin main
+            npm install --production
+            pm2 restart contable || pm2 start app.js --name contable
+
+  #----------------------------------------------------
+  # TRABAJO 3: NOTIFICACIÓN (SI ALGO FALLA)
+  #----------------------------------------------------
+  notify-failure:
+    name: Notificar Fallo en Slack
+    runs-on: ubuntu-latest
+
+    # --- ¡NUEVO! CONDICIÓN DE EJECUCIÓN ---
+    # Este trabajo solo se ejecuta si alguno de los trabajos anteriores ('needs') ha fallado.
+    needs: [test-and-lint, deploy]
+    if: failure()
+
+    steps:
+      # --- ¡NUEVO! PASO DE NOTIFICACIÓN (EJEMPLO CON SLACK) ---
+      - name: Enviar notificación a Slack
+        uses: 8398a7/action-slack@v3
+        with:
+          status: ${{ job.status }}
+          fields: repo,message,commit,author,action,eventName,ref,workflow,job,took
+          author_name: "Fallo en el Pipeline de CI/CD"
+        env:
+          # El "Webhook URL" de Slack se guarda como un Secret
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
